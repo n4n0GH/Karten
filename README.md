@@ -170,8 +170,10 @@ To see what the map server inside Karten is asked for, run it with
   running.
 - On Wayland, switching between the system's title bar and Karten's own takes
   effect at the next start. Karten's own does not have rounded corners, and
-  its window menu offers only minimize, maximize and close. In the Flatpak it
-  draws buttons from the icon theme rather than those of the decoration.
+  its window menu offers only minimize, maximize and close. The Flatpak has
+  the buttons of Breeze and Hello; for other decorations it draws buttons
+  from the icon theme, and it notices changes to the decoration's settings
+  only at the next start.
 
 - The offline router ignores turn restrictions, barriers and live traffic, and
   snaps start and destination to the nearest road node.

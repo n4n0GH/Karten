@@ -8,8 +8,6 @@
 #include <KWindowShadow>
 
 #include <QDBusConnection>
-#include <QDir>
-#include <QFile>
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QGuiApplication>
@@ -68,21 +66,6 @@ QList<int> buttonsOf(const QString &letters)
         }
     }
     return buttons;
-}
-
-/// KWin's settings. In a Flatpak the configuration folder is the sandbox's
-/// own; the host's file is read where Flatpak says it is (the manifest lets
-/// it be read).
-QString kwinrcPath()
-{
-    if (!QFile::exists(u"/.flatpak-info"_s)) {
-        return u"kwinrc"_s;
-    }
-    QString config = qEnvironmentVariable("HOST_XDG_CONFIG_HOME");
-    if (config.isEmpty()) {
-        config = QDir::homePath() + u"/.config"_s;
-    }
-    return config + u"/kwinrc"_s;
 }
 
 /// A plain shadow for when no decoration provides one: the image is cut
@@ -460,7 +443,8 @@ WindowDecoration::~WindowDecoration()
 
 void WindowDecoration::readConfig()
 {
-    KSharedConfigPtr kwinrc = KSharedConfig::openConfig(kwinrcPath(), KConfig::NoGlobals);
+    KSharedConfigPtr kwinrc = KSharedConfig::openConfig(u"kwinrc"_s, KConfig::NoGlobals);
+    // (In a Flatpak the host's is found through XDG_CONFIG_DIRS: see main.cpp.)
     kwinrc->reparseConfiguration();
     // Still named so in Plasma 6.
     const KConfigGroup decoration(kwinrc, u"org.kde.kdecoration2"_s);
@@ -568,7 +552,8 @@ void WindowDecoration::loadDecoration()
                 connect(decoration, &KDecoration3::Decoration::titleBarChanged, this, &WindowDecoration::geometryChanged);
                 connect(decoration, &KDecoration3::Decoration::shadowChanged, this, &WindowDecoration::updateShadow);
                 m_plugin = std::move(plugin);
-                qCDebug(lcDecoration) << "Loaded the window decoration" << m_config.library << "title bar" << decoration->borderTop();
+                qCDebug(lcDecoration) << "Loaded the window decoration" << m_config.library << "title bar" << decoration->borderTop() << "font"
+                                      << font().toString();
             }
         }
     }

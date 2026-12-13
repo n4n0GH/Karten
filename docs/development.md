@@ -41,9 +41,11 @@ remote. It comes from the setup of the clang-format git hook and is harmless.
 ## Flatpak
 
 `flatpak/io.github.n4n0gh.karten.yml` builds Karten on the KDE runtime. What
-the runtime lacks is built first: KOpeningHours, KPublicTransport, and
+the runtime lacks is built first: KOpeningHours, KPublicTransport,
 MapLibre Native Qt with the same adjustments as `scripts/build-maplibre.sh`
-(`flatpak/maplibre-qt-location-private.patch` is the one-line change).
+(`flatpak/maplibre-qt-location-private.patch` is the one-line change), and
+KDecoration with the window decorations Breeze and Hello for Karten's own
+title bar (see [Interface](interface.md)).
 
 ```sh
 flatpak-builder --user --install --force-clean build-flatpak flatpak/io.github.n4n0gh.karten.yml
@@ -52,7 +54,8 @@ flatpak run io.github.n4n0gh.karten
 
 The sandbox is given the network, the display, the graphics device, KWallet
 (for the optional Google key), GeoClue (for "Show My Location") and the
-printers (CUPS), and no access to files. Data ends up under `~/.var/app/io.github.n4n0gh.karten/`.
+printers (CUPS), and no access to files apart from a few settings files
+of the host: Plasma's global theme, `kwinrc`, `breezerc` and `hellorc`. Data ends up under `~/.var/app/io.github.n4n0gh.karten/`.
 
 How a version gets from there to users is described in
 [Releasing](releasing.md).

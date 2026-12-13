@@ -31,12 +31,21 @@
 
 using namespace Qt::StringLiterals;
 
-/// In a Flatpak, the settings of Plasma's global theme (the icon theme, say)
-/// as on the host: they are in "kdedefaults" in the configuration folder,
-/// which Plasma lists in XDG_CONFIG_DIRS. Flatpak sets that variable anew, so
-/// KDE's libraries see only "kdeglobals", and with no icon theme named there
-/// they draw Breeze's. (The manifest lets the folder be read.)
-static void plasmaDefaultsInFlatpak()
+/// In a Flatpak, some of the host's settings, which KDE's libraries would
+/// not find in the sandbox. Flatpak sets XDG_CONFIG_DIRS anew, so folders
+/// put there are read below the sandbox's own configuration:
+///
+/// - the settings of Plasma's global theme (the icon theme, say), in
+///   "kdedefaults" in the host's configuration folder, which Plasma lists
+///   in XDG_CONFIG_DIRS; without it they draw Breeze's icons;
+/// - what the window decorations read (see WindowDecoration): kwinrc and the
+///   settings of the decorations that come with Karten. They are linked
+///   from a folder of their own, which goes first, so that they win over
+///   the global theme's defaults as on the host.
+///
+/// The manifest lets these be read. Flatpak mounts single files as they are
+/// when Karten starts, so changes to them apply at the next start.
+static void hostSettingsInFlatpak()
 {
     if (!QFile::exists(u"/.flatpak-info"_s)) {
         return;
@@ -46,22 +55,38 @@ static void plasmaDefaultsInFlatpak()
     if (config.isEmpty()) {
         config = QDir::homePath() + u"/.config"_s;
     }
-    const QString defaults = config + u"/kdedefaults"_s;
-    if (!QDir(defaults).exists()) {
-        return;
-    }
     QStringList dirs = qEnvironmentVariable("XDG_CONFIG_DIRS").split(u':', Qt::SkipEmptyParts);
     if (dirs.isEmpty()) {
         dirs.append(u"/etc/xdg"_s);
     }
-    dirs.removeAll(defaults);
-    dirs.prepend(defaults);
+
+    const QString defaults = config + u"/kdedefaults"_s;
+    if (QDir(defaults).exists()) {
+        dirs.removeAll(defaults);
+        dirs.prepend(defaults);
+    }
+
+    QString cache = qEnvironmentVariable("XDG_CACHE_HOME");
+    if (cache.isEmpty()) {
+        cache = QDir::homePath() + u"/.cache"_s;
+    }
+    const QString linked = cache + u"/karten/host-config"_s;
+    QDir(linked).removeRecursively();
+    if (QDir().mkpath(linked)) {
+        for (const QString &name : {u"kwinrc"_s, u"breezerc"_s, u"hellorc"_s}) {
+            if (QFile::exists(config + u'/' + name)) {
+                QFile::link(config + u'/' + name, linked + u'/' + name);
+            }
+        }
+        dirs.removeAll(linked);
+        dirs.prepend(linked);
+    }
     qputenv("XDG_CONFIG_DIRS", dirs.join(u':').toLocal8Bit());
 }
 
 int main(int argc, char **argv)
 {
-    plasmaDefaultsInFlatpak();
+    hostSettingsInFlatpak();
 
     // MapLibre draws with OpenGL, and its plugin asks for rendering on the
     // main thread rather than on Qt's separate render thread.

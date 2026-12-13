@@ -24,9 +24,12 @@ finish-args:
   # in kdeglobals (that one the runtime lets be read); main.cpp has KDE's
   # libraries look here.
   - --filesystem=xdg-config/kdedefaults:ro
-  # The order of the title bar buttons, for the title bar Karten can draw
-  # itself (WindowDecoration reads it from here).
+  # For the title bar Karten can draw itself: which window decoration is
+  # used, the order of its buttons, and the settings of the decorations that
+  # come with Karten (main.cpp has KDE's libraries look for these files).
   - --filesystem=xdg-config/kwinrc:ro
+  - --filesystem=xdg-config/breezerc:ro
+  - --filesystem=xdg-config/hellorc:ro
   # The key for Google's Places API, for those who use that.
   - --talk-name=org.kde.kwalletd6
   # "Show My Location".
@@ -86,6 +89,50 @@ modules:
         path: maplibre-qt-location-private.patch
     cleanup:
       - /lib/libQMapLibreWidgets.so*
+
+  # Window decorations, for the title bar Karten can draw itself: the
+  # desktop's own plugins cannot be loaded into the sandbox, so the common
+  # ones come along. Karten loads the one kwinrc names, if it is among them.
+  - name: kdecoration
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: archive
+        url: https://download.kde.org/stable/plasma/6.8.4/kdecoration-6.8.4.tar.xz
+        sha256: 1130a11becef73675e45e63896519e09c55519db724dc38134398ce0f149927a
+
+  # Only its window decoration is wanted; the runtime has the rest.
+  - name: breeze-decoration
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_TESTING=OFF
+      - -DBUILD_QT5=OFF
+      - -DBUILD_CURSOR=OFF
+      - -DWITH_WALLPAPERS=OFF
+    sources:
+      - type: archive
+        url: https://download.kde.org/stable/plasma/6.8.4/breeze-6.8.4.tar.xz
+        sha256: ebda867fc134719273291839ae05ea1e678989b5c822d724549d59612be907c5
+    cleanup:
+      - /bin
+      - /lib/plugins/styles
+      - /lib/plugins/kstyle_config
+      - /lib/plugins/org.kde.kdecoration3.kcm
+      - /share
+
+  - name: hello-decoration
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DWITH_COLOR_SCHEME=OFF
+      - -DWITH_PLASMA_THEME=OFF
+    sources:
+      - type: git
+        url: https://github.com/n4n0GH/hello.git
+        commit: d3b69d77a69edbfa280c57be0442385131559608
+    cleanup:
+      - /lib/plugins/org.kde.kdecoration3.kcm
+      - /share
 
   - name: karten
     buildsystem: cmake-ninja

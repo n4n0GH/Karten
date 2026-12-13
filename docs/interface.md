@@ -90,10 +90,20 @@ it. Dialog windows keep the system's.
   the middle where there is room. The frameless window gets the decoration's
   shadow through `KWindowShadow`.
 
-  Without KDecoration at build time, and in the Flatpak (the runtime has
-  none, and could not load the host's plugins), `themed` is false and
-  `TitleBar` draws tool buttons with the icon theme's `window-*` icons, in
-  the order from `kwinrc`, which the Flatpak may read. The shadow is then a
+  The Flatpak cannot load the desktop's decoration plugins: they are built
+  against the host's Qt and KDecoration, which the sandbox neither has nor
+  can see. So it brings KDecoration and the decorations Breeze and Hello
+  along, and loads the one `kwinrc` names if it is among them. What they
+  read is the host's: `main()` links `kwinrc`, `breezerc` and `hellorc`
+  (which the manifest lets be read) into a folder it puts first in
+  `XDG_CONFIG_DIRS`. Flatpak mounts single files as they are when the
+  sandbox starts, so there a change in Plasma's settings applies at the
+  next start of Karten. Another decoration needs a module in the manifest,
+  its settings file in `finish-args` and in `hostSettingsInFlatpak`.
+
+  For a decoration that cannot be loaded, and without KDecoration at build
+  time, `themed` is false and `TitleBar` draws tool buttons with the icon
+  theme's `window-*` icons, in the order from `kwinrc`. The shadow is then a
   plain one.
 
   Because the private API can change with every Plasma release, Karten has
@@ -191,8 +201,8 @@ they take on the colour of the colour scheme.
 In a Flatpak the icon theme of Plasma's global theme would not be found: it
 is named in `~/.config/kdedefaults/kdeglobals`, which Plasma lists in
 `XDG_CONFIG_DIRS`, and Flatpak sets that variable anew. The manifest lets the
-folder be read, and `main()` puts it first in `XDG_CONFIG_DIRS` before the
-application object exists.
+folder be read, and `main()` (`hostSettingsInFlatpak`) puts it into
+`XDG_CONFIG_DIRS` before the application object exists.
 
 The left-turn icons are the right-turn ones mirrored by a transform in the
 SVG; draw a new turn icon for a right turn, stem at the bottom.
