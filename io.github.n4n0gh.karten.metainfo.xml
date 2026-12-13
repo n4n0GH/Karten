@@ -37,6 +37,11 @@ SPDX-License-Identifier: CC0-1.0
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-13">
+      <description>
+        <p>The map can reach up behind the title bar: with "Show the map behind the title bar" in the settings, Karten draws its title bar itself, over a blurred view of the map, with the buttons of your window decoration in the order you chose for them. On Wayland the change takes effect the next time Karten starts.</p>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-11-27">
       <description>
         <p>Dragging the map follows the pointer exactly again. On displays with fractional scaling the map lagged behind, and it could creep sideways while being dragged up or down and move faster in one direction than in the other.</p>

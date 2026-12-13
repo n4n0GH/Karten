@@ -10,7 +10,9 @@ SPDX-License-Identifier: CC0-1.0
 What is needed is listed in the [README](../README.md). On openSUSE
 Tumbleweed the development packages beyond the usual Qt 6 and KDE Frameworks
 ones are `qt6-location-private-devel`, `kopeninghours-devel`,
-`kpublictransport-devel` and `kf6-kwallet-devel`.
+`kpublictransport-devel`, `kf6-kwallet-devel` and `kf6-kwindowsystem-devel`,
+and optionally `kdecoration6-devel` (see [Interface](interface.md), "Karten's
+own title bar").
 
 MapLibre Native Qt is not packaged there. `scripts/build-maplibre.sh [PREFIX]`
 clones version 3.0.0 with its submodules and builds it into a prefix next to
@@ -113,6 +115,12 @@ Things to know when testing:
   window stalls after the style request.
 - KWallet is a service of the session. A test profile still opens the real
   wallet.
+- A test profile has no `kwinrc`, so Karten's own title bar shows Breeze's
+  buttons in the default order. Copy `kwinrc` (and the decoration's own
+  file, such as `breezerc`) into it to see your own.
+- After an update of Qt, MapLibre has to be built again: its Qt Location
+  plugin uses private API that is tied to the exact Qt version, and fails
+  to load otherwise (the map stays empty; `QT_DEBUG_PLUGINS=1` tells why).
 - Two warnings appear whenever a dialog page opens ("Created graphical object
   was not placed in the graphics scene" and a `flickable` TypeError in
   Kirigami's `ScrollablePage`). They also appear for Kirigami's own About

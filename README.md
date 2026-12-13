@@ -40,7 +40,7 @@ Each [release](https://github.com/n4n0GH/Karten/releases) also carries
 Needs Qt 6.6+ (Quick, Positioning, Location, Sql, Network, Concurrent,
 PrintSupport), KDE
 Frameworks 6.8+ (ECM, Kirigami, KI18n, KCoreAddons, KConfig, KColorScheme,
-KWallet),
+KWallet, KWindowSystem),
 KOpeningHours, KPublicTransport,
 zlib and
 [MapLibre Native Qt](https://github.com/maplibre/maplibre-native-qt) 3.0 with
@@ -49,6 +49,10 @@ its Qt Location plugin.
 Few distributions package MapLibre Native Qt. `scripts/build-maplibre.sh`
 builds it into a directory next to the source tree; it needs the Qt Location
 private headers (openSUSE: `qt6-location-private-devel`).
+
+KDecoration 3 (openSUSE: `kdecoration6-devel`) is optional. With it, the
+title bar Karten can draw itself has the buttons of your window decoration;
+without it, buttons from the icon theme.
 
 ```sh
 scripts/build-maplibre.sh ../Karten-deps/prefix    # once
@@ -164,6 +168,10 @@ To see what the map server inside Karten is asked for, run it with
   default map is; with another map source they show the route on white.
 - A `geo:` link opens a window of its own, also when Karten is already
   running.
+- On Wayland, switching between the system's title bar and Karten's own takes
+  effect at the next start. Karten's own does not have rounded corners, and
+  its window menu offers only minimize, maximize and close. In the Flatpak it
+  draws buttons from the icon theme rather than those of the decoration.
 
 - The offline router ignores turn restrictions, barriers and live traffic, and
   snaps start and destination to the nearest road node.

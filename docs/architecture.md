@@ -36,6 +36,7 @@ C++ objects created in `src/main.cpp` and exposed to QML as singletons.
 | `RoadbookDocument` | `src/roadbookdocument.*` | The pages of a roadbook. A plain value: texts and pictures, and how to lay them out. |
 | `Appearance` | `src/appearance.*` | Light, dark or system colours, through `KColorSchemeManager`. |
 | `DesktopColors` | `src/desktopcolors.*` | In a Flatpak, the desktop's colours when they change while Karten runs. Made in `main()`, not known to QML. |
+| `WindowDecoration` | `src/windowdecoration.*` | The buttons of the user's window decoration, for the title bar Karten can draw itself. A QML item, made by `TitleBar.qml`; see [Interface](interface.md). |
 | `KeyStore` | `src/keystore.*` | Secrets in KWallet. |
 | `Network` | `src/network.*` | One `QNetworkAccessManager` and the User-Agent every request carries. |
 
@@ -109,6 +110,7 @@ uses Qt's `Settings` type. Keys:
 | `karten.conf` | `Map` | `latitude`, `longitude`, `zoomLevel` | Last view |
 | `karten.conf` | `Window` | `width`, `height` | Window size |
 | `karten.conf` | `Interface` | `showZoomLevel` | Zoom percentage in the zoom bar |
+| `karten.conf` | `Interface` | `clientSideDecorations` | Karten draws its own title bar, over the map |
 | `karten.conf` | `Google` | `accepted` | The consent checkbox |
 
 ## Online services

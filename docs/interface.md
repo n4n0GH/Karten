@@ -5,7 +5,8 @@ SPDX-License-Identifier: CC0-1.0
 
 # Interface
 
-Files: `src/qml/`, `src/appearance.*`, `src/desktopcolors.*`, `src/icons/`.
+Files: `src/qml/`, `src/appearance.*`, `src/desktopcolors.*`,
+`src/windowdecoration.*`, `src/icons/`.
 
 The interface follows the Kirigami design guide the project uses
 (<https://n4n0gh.github.io/Doku/>): colours from `Kirigami.Theme` only,
@@ -52,10 +53,59 @@ reaching the map.
 | `SettingsPage.qml` | Colours, map source, zoom bar, Google. |
 | `Preferences.qml` | Singleton with the options chosen in the settings. |
 | `CardBackground.qml` | Background of the floating cards. |
+| `TitleBar.qml` | The title bar Karten draws itself, over the map; see below. |
 
 Printing has the only windows that are not QML: Qt's `QPrintPreviewDialog`
 and the file dialog for saving a roadbook, both opened by `Roadbook`. See
 [Printing](printing.md).
+
+## Karten's own title bar
+
+With *Show the map behind the title bar* in the settings, the main window is
+frameless and draws its title bar itself, so that the map reaches up behind
+it. Dialog windows keep the system's.
+
+- `Main.qml` sets `Qt.FramelessWindowHint`, loads `TitleBar` over the page,
+  and puts strips along the window's edges that start a resize through the
+  window manager (`startSystemResize`). `MapPage.titleBarHeight` moves the
+  cards below the bar and makes `showRoute` keep the route clear of it.
+- `TitleBar.qml` is the bar: the strip of map under it blurred
+  (`ShaderEffectSource` of the map, `MultiEffect`), the colour scheme's title
+  bar colour over it at 65 %, the window title, and the buttons. Dragging
+  moves the window (`startSystemMove`), a double click does what is chosen
+  in Plasma's settings, a right click opens a window menu. A `MouseArea`
+  under the buttons takes these presses (and the wheel) so that they do not
+  reach the map as well. Pointer handlers would let them through, and even
+  so the map's `DragHandler` sees the press and would take the drag over:
+  `preventStealing` keeps it from doing so.
+- `WindowDecoration` (C++) loads the window decoration chosen in Plasma's
+  settings (`kwinrc`, group `org.kde.kdecoration2`) as KWin does, through
+  KDecoration's private bridge API: it gives the decoration a stand-in for
+  the window and settings like KWin's. Of what the decoration would draw it
+  paints only the buttons, and passes the pointer on to it, so the buttons
+  look, sit, hover and animate as on other windows. Buttons for what a
+  Wayland client cannot ask for (keep above, all desktops, shading, context
+  help, application menu) are left out. The title bar's height and the room
+  for the title come from the decoration too; the title is drawn by QML, in
+  the middle where there is room. The frameless window gets the decoration's
+  shadow through `KWindowShadow`.
+
+  Without KDecoration at build time, and in the Flatpak (the runtime has
+  none, and could not load the host's plugins), `themed` is false and
+  `TitleBar` draws tool buttons with the icon theme's `window-*` icons, in
+  the order from `kwinrc`, which the Flatpak may read. The shadow is then a
+  plain one.
+
+  Because the private API can change with every Plasma release, Karten has
+  to be rebuilt after KDecoration is updated, as KWin's own plugins do.
+
+On Wayland, who draws the title bar is settled when a window is shown: a
+change of the flag on a shown window is ignored. So
+`Preferences.clientSideDecorationsInEffect` keeps the value Karten started
+with and the settings page says that the change comes with the next start.
+On X11 the flag takes effect at once, and so does the setting. (Hiding the
+window and showing it again would apply it on Wayland too, but the window
+would lose its place on the screen and its dialogs their parent.)
 
 ## State in MapPage
 

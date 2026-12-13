@@ -49,6 +49,26 @@ Kirigami.ScrollablePage {
             Component.onCompleted: currentIndex = indexOfValue(Appearance.scheme)
             onActivated: Appearance.scheme = currentValue
         }
+        QQC2.CheckBox {
+            Kirigami.FormData.label: i18nc("@title:group", "Title bar:")
+            text: i18nc("@option:check", "Show the map behind the title bar")
+            checked: Preferences.clientSideDecorations
+            onToggled: Preferences.clientSideDecorations = checked
+        }
+        QQC2.Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+            wrapMode: Text.Wrap
+            color: Kirigami.Theme.disabledTextColor
+            text: i18nc("@info", "Karten draws the title bar itself, with the buttons of your window decoration.")
+        }
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+            visible: Preferences.clientSideDecorations !== Preferences.clientSideDecorationsInEffect
+            type: Kirigami.MessageType.Information
+            text: i18nc("@info", "The title bar will change the next time you start Karten.")
+        }
 
         // --- Map ---
         Item {

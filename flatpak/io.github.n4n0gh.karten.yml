@@ -24,6 +24,9 @@ finish-args:
   # in kdeglobals (that one the runtime lets be read); main.cpp has KDE's
   # libraries look here.
   - --filesystem=xdg-config/kdedefaults:ro
+  # The order of the title bar buttons, for the title bar Karten can draw
+  # itself (WindowDecoration reads it from here).
+  - --filesystem=xdg-config/kwinrc:ro
   # The key for Google's Places API, for those who use that.
   - --talk-name=org.kde.kwalletd6
   # "Show My Location".

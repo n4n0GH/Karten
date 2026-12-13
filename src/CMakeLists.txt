@@ -54,6 +54,8 @@ add_executable(karten
     tilestore.h
     transitplanner.cpp
     transitplanner.h
+    windowdecoration.cpp
+    windowdecoration.h
 )
 
 ecm_add_qml_module(karten
@@ -102,6 +104,7 @@ ecm_target_qml_sources(karten SOURCES
     qml/OfflinePage.qml
     qml/Preferences.qml
     qml/SettingsPage.qml
+    qml/TitleBar.qml
 )
 
 target_include_directories(karten PRIVATE ${CMAKE_BINARY_DIR})
@@ -124,13 +127,20 @@ target_link_libraries(karten PRIVATE
     Qt6::Widgets
     KF6::ColorScheme
     KF6::ConfigCore
+    KF6::ConfigGui
     KF6::CoreAddons
     KF6::I18n
     KF6::I18nLocaleData
     KF6::I18nQml
     KF6::Wallet
+    KF6::WindowSystem
     KOpeningHours
     KPublicTransport
 )
+
+if(KDecoration3_FOUND)
+    target_link_libraries(karten PRIVATE KDecoration3::KDecoration KDecoration3::KDecoration3Private)
+    target_compile_definitions(karten PRIVATE KARTEN_HAVE_KDECORATION)
+endif()
 
 install(TARGETS karten ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})

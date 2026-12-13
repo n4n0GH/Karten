@@ -19,6 +19,10 @@ Kirigami.Page {
     signal aboutRequested
     signal settingsRequested
 
+    /// How much of the top of the page a title bar covers, which the map
+    /// reaches up behind but the cards stay clear of.
+    property real titleBarHeight: 0
+
     /// The map itself; null for a moment while the map source changes.
     readonly property Map map: mapLoader.item ? (mapLoader.item as MapSurface).map : null
     /// The place shown with a pin: an object with title, subtitle, latitude, longitude.
@@ -232,6 +236,10 @@ Kirigami.Page {
             // Keep the route clear of the panel that covers the left of the map.
             map.zoomLevel -= 0.5;
             map.pan(-(panel.width + Kirigami.Units.largeSpacing) / 2, 0);
+        }
+        // And of the title bar.
+        if (titleBarHeight > 0) {
+            map.pan(0, -titleBarHeight / 2);
         }
     }
 
@@ -789,10 +797,10 @@ Kirigami.Page {
     SidePanel {
         id: panel
         x: Kirigami.Units.largeSpacing
-        y: Kirigami.Units.largeSpacing
+        y: page.titleBarHeight + Kirigami.Units.largeSpacing
         // Next to the menu, also in a narrow window.
         width: Math.min(Kirigami.Units.gridUnit * 20, page.width - menuCard.width - Kirigami.Units.largeSpacing * 3)
-        maximumHeight: page.height - Kirigami.Units.largeSpacing * 2
+        maximumHeight: page.height - y - Kirigami.Units.largeSpacing
 
         mapCenter: page.map ? page.map.center : QtPositioning.coordinate(0, 0)
         place: page.place
@@ -834,6 +842,7 @@ Kirigami.Page {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: Kirigami.Units.largeSpacing
+        anchors.topMargin: page.titleBarHeight + Kirigami.Units.largeSpacing
         // The same padding as the search card, to line up with it.
         padding: Kirigami.Units.largeSpacing
 

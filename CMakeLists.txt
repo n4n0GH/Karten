@@ -3,7 +3,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 
-project(karten VERSION 0.3.2 LANGUAGES CXX)
+project(karten VERSION 0.4.0 LANGUAGES CXX)
 
 set(QT_MIN_VERSION "6.6.0")
 set(KF_MIN_VERSION "6.8.0")
@@ -51,6 +51,7 @@ find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     I18n
     Kirigami
     Wallet
+    WindowSystem
 )
 
 # QML modules that are only needed at run time.
@@ -67,7 +68,17 @@ get_target_property(_maplibre_plugin QMapLibre::PluginGeoServices LOCATION)
 get_filename_component(_maplibre_plugin_dir "${_maplibre_plugin}" DIRECTORY)
 get_filename_component(KARTEN_MAPLIBRE_PLUGIN_PATH "${_maplibre_plugin_dir}" DIRECTORY)
 
+# Draws the buttons of the user's window decoration in Karten's own title
+# bar. Without it Karten draws buttons of its own there. Its private API is
+# used, as by KWin's previews, so Karten has to be rebuilt after it changes.
+find_package(KDecoration3 CONFIG)
+set_package_properties(KDecoration3 PROPERTIES
+    TYPE OPTIONAL
+    PURPOSE "The buttons of the user's window decoration in Karten's own title bar"
+)
+
 ecm_find_qmlmodule(QtLocation REQUIRED)
+ecm_find_qmlmodule(QtQuick.Effects REQUIRED)
 ecm_find_qmlmodule(QtPositioning REQUIRED)
 ecm_find_qmlmodule(org.kde.kirigami REQUIRED)
 ecm_find_qmlmodule(org.kde.coreaddons REQUIRED)
