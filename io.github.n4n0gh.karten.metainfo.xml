@@ -37,6 +37,11 @@ SPDX-License-Identifier: CC0-1.0
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.1" date="2026-12-13">
+      <description>
+        <p>Clicking a well-known place such as a cathedral or a monument shows its details and Wikipedia article again where no map region is downloaded. Karten asked for the place nearest to the click, which next to a landmark is mostly a bench, a defibrillator or an information board in front of it; now it asks for the clicked place by its name.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-13">
       <description>
         <p>The map can reach up behind the title bar: with "Show the map behind the title bar" in the settings, Karten draws its title bar itself, over a blurred view of the map, with the buttons of your window decoration in the order you chose for them. On Wayland the change takes effect the next time Karten starts.</p>

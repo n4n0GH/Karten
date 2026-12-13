@@ -93,6 +93,9 @@ private:
     QSqlDatabase regionDatabase(const QString &id, const QString &directory) const;
     /// The stored OSM tags of the named place near a position.
     bool offlineTags(double latitude, double longitude, const QString &name, const QString &type, QJsonObject *tags) const;
+    /// Street and town of the place of interest nearest to a spot, and its
+    /// details if it has the name asked for.
+    void lookUpAddress(double latitude, double longitude, const QString &name);
     void lookUpArticle(double latitude, double longitude, const QJsonObject &tags);
     void fetchArticle(double latitude, double longitude, const QString &language, const QString &title);
     void fetchReviews(double latitude, double longitude, const QString &placeId, const QString &key);

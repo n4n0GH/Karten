@@ -105,10 +105,14 @@ another place are ignored.
 1. **Downloaded region** (`offlineTags`): a place of the same name *and* type
    within about 200 m. The type matters because a signpost may carry the name
    of what it points to.
-2. **Nominatim** when the region has nothing: a reverse lookup restricted to
-   points of interest. Its answer is the nearest object, not necessarily the
-   one clicked; only if the name matches are its tags trusted, otherwise just
-   street and town are shown.
+2. **Nominatim** when the region has nothing: a search for the name within
+   about 300 m of the spot. Of the results, the nearest with that very name
+   is taken, else the nearest at all (OSM may spell the name otherwise than
+   the map's label). A reverse lookup is no good here: it answers with the
+   nearest object, and next to a landmark that is mostly a bench, a
+   defibrillator or an information board. Only when the search finds
+   nothing does `lookUpAddress` make one, for street and town; its tags are
+   trusted only if the name matches.
 3. **Wikipedia** (`lookUpArticle`) when the tags link to Wikidata or
    Wikipedia: Wikidata gives the article in the user's language, else English,
    else the linked one; the MediaWiki Action API gives three sentences, a

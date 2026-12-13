@@ -69,6 +69,26 @@ QString kindLabel(int kind, const QString &type)
     }
 }
 
+/// A place as Nominatim describes it (with extratags and addressdetails), in
+/// the form of OSM tags.
+QJsonObject tagsFromNominatim(const QJsonObject &object)
+{
+    const QJsonObject address = object["address"_L1].toObject();
+    QJsonObject tags = object["extratags"_L1].toObject();
+    for (const auto &[from, to] : {std::pair{"road"_L1, "addr:street"_L1}, {"house_number"_L1, "addr:housenumber"_L1}, {"postcode"_L1, "addr:postcode"_L1}}) {
+        if (address.contains(from)) {
+            tags.insert(to, address[from]);
+        }
+    }
+    for (const QLatin1StringView key : {"city"_L1, "town"_L1, "village"_L1, "municipality"_L1}) {
+        if (address.contains(key)) {
+            tags.insert("addr:city"_L1, address[key]);
+            break;
+        }
+    }
+    return tags;
+}
+
 QVariantMap result(const QString &title, const QString &subtitle, double latitude, double longitude)
 {
     return {{u"title"_s, title}, {u"subtitle"_s, subtitle}, {u"latitude"_s, latitude}, {u"longitude"_s, longitude}};
@@ -707,6 +727,66 @@ void Geocoder::lookUpDetails(double latitude, double longitude, const QString &n
         return;
     }
 
+    // Asked for by name around the spot. A reverse lookup would answer with
+    // the nearest object, which by a landmark is mostly something small in
+    // front of it: a bench, a defibrillator, a board.
+    throttled([=, this] {
+        // The map's point and Nominatim's can be far apart in a large building.
+        constexpr double Reach = 0.003; // about 300 m
+        QUrl url(baseUrl() + u"/search"_s);
+        url.setQuery(QUrlQuery{
+            {u"q"_s, name},
+            {u"format"_s, u"jsonv2"_s},
+            {u"viewbox"_s,
+             u"%1,%2,%3,%4"_s.arg(QString::number(longitude - Reach, 'f', 6),
+                                  QString::number(latitude + Reach, 'f', 6),
+                                  QString::number(longitude + Reach, 'f', 6),
+                                  QString::number(latitude - Reach, 'f', 6))},
+            {u"bounded"_s, u"1"_s},
+            {u"limit"_s, u"10"_s},
+            {u"addressdetails"_s, u"1"_s},
+            {u"extratags"_s, u"1"_s},
+        });
+        QNetworkRequest request = Network::request(url);
+        request.setRawHeader("Accept-Language", languages().toLatin1());
+        QNetworkReply *reply = Network::manager()->get(request);
+        connect(reply, &QNetworkReply::finished, this, [=, this] {
+            reply->deleteLater();
+            if (reply->error() != QNetworkReply::NoError) {
+                return; // the place keeps what the map says about it
+            }
+            // The nearest of those with the very name; else the nearest found
+            // by it, which may spell it otherwise than the map.
+            QJsonObject best;
+            bool bestNamed = false;
+            double bestDistance = std::numeric_limits<double>::max();
+            const QJsonArray found = QJsonDocument::fromJson(reply->readAll()).array();
+            for (const QJsonValue &value : found) {
+                const QJsonObject object = value.toObject();
+                const bool named = object["name"_L1].toString().compare(name, Qt::CaseInsensitive) == 0;
+                const double distance = std::hypot(object["lat"_L1].toString().toDouble() - latitude, object["lon"_L1].toString().toDouble() - longitude);
+                if ((named && !bestNamed) || (named == bestNamed && distance < bestDistance)) {
+                    best = object;
+                    bestNamed = named;
+                    bestDistance = distance;
+                }
+            }
+            if (best.isEmpty()) {
+                lookUpAddress(latitude, longitude, name);
+                return;
+            }
+            const QJsonObject tags = tagsFromNominatim(best);
+            const QVariantList details = detailsFromTags(tags, true, latitude, longitude);
+            if (!details.isEmpty()) {
+                Q_EMIT detailsFinished(latitude, longitude, details);
+            }
+            lookUpArticle(latitude, longitude, tags);
+        });
+    });
+}
+
+void Geocoder::lookUpAddress(double latitude, double longitude, const QString &name)
+{
     throttled([=, this] {
         QUrl url(baseUrl() + u"/reverse"_s);
         url.setQuery(QUrlQuery{
@@ -727,25 +807,10 @@ void Geocoder::lookUpDetails(double latitude, double longitude, const QString &n
                 return; // the place keeps what the map says about it
             }
             const QJsonObject object = QJsonDocument::fromJson(reply->readAll()).object();
-            const QJsonObject address = object["address"_L1].toObject();
             // The answer is the nearest place the service knows, which is
             // not necessarily the one that was asked about.
             const bool same = object["name"_L1].toString().compare(name, Qt::CaseInsensitive) == 0;
-
-            // Bring the answer into the form of OSM tags.
-            QJsonObject tags = object["extratags"_L1].toObject();
-            for (const auto &[from, to] :
-                 {std::pair{"road"_L1, "addr:street"_L1}, {"house_number"_L1, "addr:housenumber"_L1}, {"postcode"_L1, "addr:postcode"_L1}}) {
-                if (address.contains(from)) {
-                    tags.insert(to, address[from]);
-                }
-            }
-            for (const QLatin1StringView key : {"city"_L1, "town"_L1, "village"_L1, "municipality"_L1}) {
-                if (address.contains(key)) {
-                    tags.insert("addr:city"_L1, address[key]);
-                    break;
-                }
-            }
+            const QJsonObject tags = tagsFromNominatim(object);
             const QVariantList details = detailsFromTags(tags, same, latitude, longitude);
             if (!details.isEmpty()) {
                 Q_EMIT detailsFinished(latitude, longitude, details);
