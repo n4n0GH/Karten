@@ -100,6 +100,11 @@ modules:
     sources:
       - type: archive
         url: https://download.kde.org/stable/plasma/6.8.4/kdecoration-6.8.4.tar.xz
+        # download.kde.org sends each download to one of many mirrors, which
+        # can be down or have an expired certificate.
+        mirror-urls:
+          - https://cdn.download.kde.org/stable/plasma/6.8.4/kdecoration-6.8.4.tar.xz
+          - https://origin.download.kde.org/stable/plasma/6.8.4/kdecoration-6.8.4.tar.xz
         sha256: 1130a11becef73675e45e63896519e09c55519db724dc38134398ce0f149927a
 
   # Only its window decoration is wanted; the runtime has the rest.
@@ -113,6 +118,9 @@ modules:
     sources:
       - type: archive
         url: https://download.kde.org/stable/plasma/6.8.4/breeze-6.8.4.tar.xz
+        mirror-urls:
+          - https://cdn.download.kde.org/stable/plasma/6.8.4/breeze-6.8.4.tar.xz
+          - https://origin.download.kde.org/stable/plasma/6.8.4/breeze-6.8.4.tar.xz
         sha256: ebda867fc134719273291839ae05ea1e678989b5c822d724549d59612be907c5
     cleanup:
       - /bin
