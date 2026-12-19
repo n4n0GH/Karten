@@ -37,6 +37,12 @@ SPDX-License-Identifier: CC0-1.0
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" date="2026-12-19">
+      <description>
+        <p>Routes planned with downloaded regions now keep to turn restrictions, such as "no left turn", do not lead through bollards and locked or private gates, and use roads for destination traffic only to get to a place there. Until now only routes planned online did.</p>
+        <p>Downloaded regions have to be updated for this: open "Offline Maps" and choose "Update" next to each. Until then, routes there are planned online, and places are still found offline.</p>
+      </description>
+    </release>
     <release version="0.4.2" date="2026-12-13">
       <description>
         <p>When Karten draws its own title bar, the Flatpak now shows the buttons of the window decorations Breeze and Hello, with your settings for them, instead of buttons from the icon theme. Changes to the decoration's settings take effect the next time Karten starts.</p>

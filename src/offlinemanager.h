@@ -49,6 +49,7 @@ public:
         DetailRole,
         ProgressRole, ///< 0 to 1, or -1 when not measurable
         ActiveRole, ///< a download or import is running
+        OutdatedRole, ///< a routing region that has to be downloaded again to plan routes
     };
 
     struct RoutingRegion {
@@ -61,6 +62,9 @@ public:
         double east = 0;
         qint64 bytes = 0;
         QDateTime updated;
+        /// Prepared by a version of Karten whose routing data this one cannot
+        /// read. Places are still found.
+        bool outdated = false;
     };
 
     OfflineManager(TileStore *store, TileServer *server, QObject *parent = nullptr);
@@ -79,6 +83,8 @@ public:
 
     Q_INVOKABLE void lookUpRegion(double south, double west, double north, double east);
     Q_INVOKABLE void downloadRegion(const QString &id);
+    /// Downloads a routing region that is already there again.
+    Q_INVOKABLE void updateRegion(const QString &key);
     /// How many tiles the map of an area consists of. @p maxZoom limits the
     /// detail of maps made of images; vector maps have a single level.
     Q_INVOKABLE int tileCount(double south, double west, double north, double east, int maxZoom) const;
@@ -103,6 +109,7 @@ private:
         QString detail;
         double progress = -1;
         bool active = false;
+        bool outdated = false;
     };
     struct ExtractInfo {
         QString id;

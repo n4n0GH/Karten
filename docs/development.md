@@ -68,7 +68,7 @@ ctest --test-dir build --output-on-failure
 
 - `autotests/routertest.cpp`: builds a 15×15 grid of streets through
   `GraphBuilder` and checks the graph, routes, turn directions, one-way and
-  access handling, saving and loading, places and their details, and that
+  access handling, turn restrictions, barriers, destination traffic, saving and loading, places and their details, and that
   garbage input is rejected.
 - `autotests/vectortiletest.cpp`: decodes a tile put together by hand, feeds
   the decoder garbage, and unpacks gzip.
@@ -168,7 +168,8 @@ host has rules about offline use, to `policyFor()`.
 
 **… change what the road graph stores.** Change `RoadGraph`, its `save` and
 `load`, and the magic string in `roadgraph.cpp`, so that files of the old
-layout are rejected instead of misread.
+layout are rejected instead of misread. Users then have to update their
+regions, which *Offline Maps* asks them to do.
 
 **… change routing behaviour.** Speeds and preferences are in `edgeCost` in
 `router.cpp`; which roads a mode may use is decided in `GraphBuilder::way`.
@@ -183,7 +184,7 @@ When a cost factor can drop below the present minimum, lower
 ## Known limitations
 
 They are listed in the [README](../README.md#known-limitations) and repeated
-where they belong in these pages. The ones that shape the code most: the
-router has no turn restrictions, a route is planned offline only when one
-region covers all of its places, relations are not read from extracts, and
-clicking places relies on the OpenMapTiles schema.
+where they belong in these pages. The ones that shape the code most: a
+route is planned offline only when one region covers all of its places, of the
+relations in extracts only turn restrictions are read, and clicking places
+relies on the OpenMapTiles schema.

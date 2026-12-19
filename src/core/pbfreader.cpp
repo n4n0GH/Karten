@@ -126,6 +126,10 @@ void Handler::way(qint64, const std::vector<qint64> &, const Tags &)
 {
 }
 
+void Handler::relation(qint64, const std::vector<Member> &, const Tags &)
+{
+}
+
 QString PbfReader::errorString() const
 {
     return m_error;
@@ -284,7 +288,7 @@ bool PbfReader::parseBlock(QByteArrayView data, Handler *handler, int want)
     const auto coordinate = [granularity](qint64 offset, qint64 value) {
         return 1e-9 * double(offset + granularity * value);
     };
-    // Reads the packed key and value index arrays shared by nodes and ways.
+    // Reads the packed key and value index arrays shared by nodes, ways and relations.
     const auto readTags = [this, &string](QByteArrayView keys, QByteArrayView values) {
         m_tags.clear();
         Pb k{keys};
@@ -425,6 +429,52 @@ bool PbfReader::parseBlock(QByteArrayView data, Handler *handler, int want)
                     return false;
                 }
                 handler->way(id, m_refs, m_tags);
+            } else if (field == 4 && (want & Relations)) {
+                qint64 id = 0;
+                QByteArrayView keys;
+                QByteArrayView values;
+                QByteArrayView roles;
+                QByteArrayView refs;
+                QByteArrayView types;
+                Pb rel{message};
+                quint32 f = 0;
+                quint32 w = 0;
+                while (rel.key(f, w)) {
+                    if (f == 1 && w == 0) {
+                        id = qint64(rel.varint());
+                    } else if (f == 2 && w == 2) {
+                        keys = rel.bytes();
+                    } else if (f == 3 && w == 2) {
+                        values = rel.bytes();
+                    } else if (f == 8 && w == 2) {
+                        roles = rel.bytes();
+                    } else if (f == 9 && w == 2) {
+                        refs = rel.bytes();
+                    } else if (f == 10 && w == 2) {
+                        types = rel.bytes();
+                    } else {
+                        rel.skip(w);
+                    }
+                }
+                if (!rel.ok) {
+                    return false;
+                }
+                readTags(keys, values);
+                m_members.clear();
+                Pb roleCursor{roles};
+                Pb refCursor{refs};
+                Pb typeCursor{types};
+                qint64 ref = 0;
+                while (!refCursor.atEnd()) {
+                    ref += refCursor.svarint();
+                    const quint64 type = typeCursor.varint();
+                    const QByteArrayView role = string(roleCursor.varint());
+                    if (!refCursor.ok || !typeCursor.ok || !roleCursor.ok || type > Member::Relation) {
+                        return false;
+                    }
+                    m_members.push_back({Member::Type(type), ref, role});
+                }
+                handler->relation(id, m_members, m_tags);
             }
         }
         if (!group.ok) {

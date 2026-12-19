@@ -51,7 +51,7 @@ int main(int argc, char **argv)
     timer.start();
     GraphBuilder builder;
     Osm::PbfReader reader;
-    if (!reader.read(&file, &builder, Osm::PbfReader::Ways)) {
+    if (!reader.read(&file, &builder, Osm::PbfReader::Ways | Osm::PbfReader::Relations)) {
         out << "Read error: " << reader.errorString() << '\n';
         return 1;
     }
@@ -64,8 +64,8 @@ int main(int argc, char **argv)
     RoadGraph graph;
     std::vector<Place> places;
     builder.finish(&graph, &places);
-    out << "Graph: " << graph.nodeCount() << " nodes, " << graph.edges.size() << " edges, " << graph.ways.size() << " ways, " << places.size()
-        << " places, built in " << timer.restart() << " ms\n";
+    out << "Graph: " << graph.nodeCount() << " nodes, " << graph.edges.size() << " edges, " << graph.ways.size() << " ways, " << graph.turnRules.size()
+        << " turn rules, " << places.size() << " places, built in " << timer.restart() << " ms\n";
 
     const Route route = Router(graph).route(from, to, mode);
     const qint64 routeMs = timer.elapsed();

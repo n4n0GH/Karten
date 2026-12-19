@@ -4,7 +4,10 @@
 #include "router.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <limits>
+#include <memory>
 #include <queue>
 
 namespace
@@ -13,6 +16,12 @@ constexpr double CarSpeedFactor = 0.9; ///< share of the speed limit that is dri
 constexpr double BikeSpeed = 18.0 / 3.6; ///< m/s
 constexpr double FootSpeed = 5.0 / 3.6;
 constexpr double MinBikeWeight = 0.85;
+/// What it takes to turn around at a dead end in the middle of a route.
+/// Driving around the block is to be preferred.
+constexpr float TurnAroundWeight = 120;
+/// What it takes to use a road for destination traffic without having a
+/// destination there: as good as never, unless there is no other way.
+constexpr float ThroughTrafficWeight = 3600;
 
 struct Cost {
     float seconds; ///< real travel time
@@ -100,6 +109,36 @@ Cost edgeCost(const WayInfo &way, Mode mode, float length)
     return {float(seconds), float(seconds * factor)};
 }
 
+/// What the search knows about each state. Most searches see a small part of
+/// the graph only, so the memory is allocated piece by piece.
+class Labels
+{
+public:
+    static constexpr quint32 BlockSize = 1024;
+    struct Block {
+        std::array<float, BlockSize> weight;
+        std::array<quint32, BlockSize> previous; ///< the state before
+        std::bitset<BlockSize> closed;
+    };
+
+    explicit Labels(quint32 states)
+        : m_blocks(states / BlockSize + 1)
+    {
+    }
+    Block &block(quint32 state)
+    {
+        std::unique_ptr<Block> &block = m_blocks[state / BlockSize];
+        if (!block) {
+            block = std::make_unique<Block>();
+            block->weight.fill(std::numeric_limits<float>::max());
+        }
+        return *block;
+    }
+
+private:
+    std::vector<std::unique_ptr<Block>> m_blocks;
+};
+
 /// Lower bound of the weight per metre for any edge, which keeps A* optimal.
 double minWeightPerMetre(Mode mode)
 {
@@ -138,7 +177,7 @@ Router::Router(const RoadGraph &graph)
 {
 }
 
-Route Router::route(GeoPoint from, GeoPoint to, Mode mode, const std::atomic_bool *cancel) const
+Route Router::route(GeoPoint from, GeoPoint to, Mode mode, const std::atomic_bool *cancel, quint32 arrival) const
 {
     const RoadGraph &g = m_graph;
     const qint64 startNode = g.nearestNode(from, mode, SnapRadius);
@@ -149,11 +188,14 @@ Route Router::route(GeoPoint from, GeoPoint to, Mode mode, const std::atomic_boo
     const quint32 start = quint32(startNode);
     const quint32 goal = quint32(endNode);
 
-    constexpr quint32 NoEdge = std::numeric_limits<quint32>::max();
-    const quint32 n = g.nodeCount();
-    std::vector<float> best(n, std::numeric_limits<float>::max());
-    std::vector<quint32> viaEdge(n, NoEdge);
-    std::vector<bool> closed(n, false);
+    if (arrival != RoadGraph::NoState && (arrival >= g.stateCount() || g.edges[g.edgeOf(arrival)].target != start)) {
+        arrival = RoadGraph::NoState;
+    }
+    if (start == goal) {
+        Route nowhere = buildRoute({}, start, mode);
+        nowhere.endState = arrival;
+        return nowhere;
+    }
 
     // Equirectangular distance to the goal: cheap, and never longer than the
     // real distance once scaled down slightly.
@@ -167,53 +209,128 @@ Route Router::route(GeoPoint from, GeoPoint to, Mode mode, const std::atomic_boo
         return float(std::sqrt(dx * dx + dy * dy) * bound);
     };
 
+    const auto touchesOpenRoad = [&](quint32 node) {
+        for (quint32 e = g.first[node]; e < g.first[node + 1]; ++e) {
+            if (g.edges[e].touches(mode) && !g.ways[g.edges[e].way()].destinationOnly(mode)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const std::unordered_set<quint32> goalArea = touchesOpenRoad(goal) ? std::unordered_set<quint32>() : destinationArea(goal, mode);
+
     using Entry = std::pair<float, quint32>;
     std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
-    best[start] = 0;
-    queue.emplace(heuristic(start), start);
-    quint32 settled = 0;
-    bool found = false;
+    Labels labels(g.stateCount());
 
+    // Looks at every way on from @p node, reached in @p state from @p source.
+    const auto expand = [&](quint32 state, quint32 source, quint32 node, float weight, bool onDestinationRoad, bool mayTurnAround) {
+        const std::span<const TurnRule> rules = state == RoadGraph::NoState ? std::span<const TurnRule>() : g.rulesFrom(state);
+        const auto reach = [&](quint32 next, float candidate) {
+            Labels::Block &label = labels.block(next);
+            const quint32 i = next % Labels::BlockSize;
+            if (!label.closed[i] && candidate < label.weight[i]) {
+                label.weight[i] = candidate;
+                label.previous[i] = state;
+                queue.emplace(candidate + heuristic(g.edges[g.edgeOf(next)].target), next);
+            }
+        };
+        bool goesOn = false;
+        quint32 back = RoadGraph::NoState;
+        float backWeight = 0;
+        for (quint32 e = g.first[node]; e < g.first[node + 1]; ++e) {
+            const Edge &edge = g.edges[e];
+            if (!(edge.access() & mode)) {
+                continue;
+            }
+            quint32 next = e;
+            if (!rules.empty()) {
+                const auto rule = std::ranges::lower_bound(rules, e, {}, &TurnRule::to);
+                if (rule != rules.end() && rule->to == e) {
+                    if (rule->closed & mode) {
+                        continue;
+                    }
+                    next = rule->next;
+                }
+            }
+            const WayInfo &way = g.ways[edge.way()];
+            float candidate = weight + edgeCost(way, mode, edge.length).weight;
+            if (!onDestinationRoad && way.destinationOnly(mode) && !goalArea.contains(node)) {
+                candidate += ThroughTrafficWeight;
+            }
+            if (edge.target == source && !mayTurnAround) {
+                back = next;
+                backWeight = candidate + TurnAroundWeight;
+                continue;
+            }
+            goesOn = true;
+            reach(next, candidate);
+        }
+        if (!goesOn && back != RoadGraph::NoState) {
+            reach(back, backWeight); // a dead end
+        }
+    };
+
+    if (arrival != RoadGraph::NoState) {
+        const quint32 edge = g.edgeOf(arrival);
+        expand(arrival, g.sourceOf(edge), start, 0, g.ways[g.edges[edge].way()].destinationOnly(mode), true);
+    } else {
+        expand(arrival, RoadGraph::NoState, start, 0, !touchesOpenRoad(start), true);
+    }
+
+    quint32 last = RoadGraph::NoState;
+    quint32 settled = 0;
     while (!queue.empty()) {
-        const quint32 node = queue.top().second;
+        const quint32 state = queue.top().second;
         queue.pop();
-        if (closed[node]) {
+        Labels::Block &label = labels.block(state);
+        const quint32 i = state % Labels::BlockSize;
+        if (label.closed[i]) {
             continue;
         }
-        closed[node] = true;
-        if (node == goal) {
-            found = true;
+        label.closed[i] = true;
+        const Edge &edge = g.edges[g.edgeOf(state)];
+        if (edge.target == goal) {
+            last = state;
             break;
         }
         if (cancel && (++settled & 0xfff) == 0 && cancel->load(std::memory_order_relaxed)) {
             return {};
         }
-        for (quint32 e = g.first[node]; e < g.first[node + 1]; ++e) {
-            const Edge &edge = g.edges[e];
-            if (!(edge.access() & mode) || closed[edge.target]) {
-                continue;
-            }
-            const float candidate = best[node] + edgeCost(g.ways[edge.way()], mode, edge.length).weight;
-            if (candidate < best[edge.target]) {
-                best[edge.target] = candidate;
-                viaEdge[edge.target] = e;
-                queue.emplace(candidate + heuristic(edge.target), edge.target);
-            }
-        }
+        const quint32 previous = label.previous[i];
+        const quint32 source = previous == RoadGraph::NoState ? start : g.edges[g.edgeOf(previous)].target;
+        expand(state, source, edge.target, label.weight[i], g.ways[edge.way()].destinationOnly(mode), false);
     }
-    if (!found) {
+    if (last == RoadGraph::NoState) {
         return {};
     }
 
     std::vector<quint32> edgePath;
-    for (quint32 node = goal; node != start;) {
-        const quint32 e = viaEdge[node];
-        edgePath.push_back(e);
-        // The source of an edge is the node whose edge range contains it.
-        node = quint32(std::upper_bound(g.first.begin(), g.first.end(), e) - g.first.begin()) - 1;
+    for (quint32 state = last; state != arrival; state = labels.block(state).previous[state % Labels::BlockSize]) {
+        edgePath.push_back(g.edgeOf(state));
     }
     std::reverse(edgePath.begin(), edgePath.end());
-    return buildRoute(edgePath, start, mode);
+    Route route = buildRoute(edgePath, start, mode);
+    route.endState = last;
+    return route;
+}
+
+std::unordered_set<quint32> Router::destinationArea(quint32 node, Mode mode) const
+{
+    const RoadGraph &g = m_graph;
+    std::unordered_set<quint32> area{node};
+    std::vector<quint32> open{node};
+    while (!open.empty()) {
+        const quint32 current = open.back();
+        open.pop_back();
+        for (quint32 e = g.first[current]; e < g.first[current + 1]; ++e) {
+            const Edge &edge = g.edges[e];
+            if (edge.touches(mode) && g.ways[edge.way()].destinationOnly(mode) && area.insert(edge.target).second) {
+                open.push_back(edge.target);
+            }
+        }
+    }
+    return area;
 }
 
 Route Router::buildRoute(const std::vector<quint32> &edgePath, quint32 start, Mode mode) const
@@ -267,7 +384,7 @@ Route Router::buildRoute(const std::vector<quint32> &edgePath, quint32 start, Mo
                 current.street = g.wayName(edge.way());
                 current.bearing = bearingOut;
             } else {
-                const quint32 from = quint32(std::upper_bound(g.first.begin(), g.first.end(), edgePath[i - 1]) - g.first.begin()) - 1;
+                const quint32 from = g.sourceOf(edgePath[i - 1]);
                 const double angle = Geo::turnAngle(Geo::bearing(g.point(from), here), bearingOut);
                 int branches = 0;
                 for (quint32 e = g.first[node]; e < g.first[node + 1]; ++e) {
@@ -276,7 +393,8 @@ Route Router::buildRoute(const std::vector<quint32> &edgePath, quint32 start, Mo
                 const bool junction = branches > 2;
                 const bool renamed = way.name != previousWay.name;
                 const Maneuver::Type type = Maneuver::turnType(angle);
-                if ((junction && type != Maneuver::Continue) || (renamed && std::abs(angle) > 35) || (renamed && junction && way.name != 0)) {
+                const bool turnsAround = edge.target == from;
+                if (turnsAround || (junction && type != Maneuver::Continue) || (renamed && std::abs(angle) > 35) || (renamed && junction && way.name != 0)) {
                     next.type = type;
                     emitNext = true;
                 }

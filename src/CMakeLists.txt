@@ -14,6 +14,8 @@ add_library(kartencore STATIC
     core/roadgraph.h
     core/router.cpp
     core/router.h
+    core/turnrules.cpp
+    core/turnrules.h
     core/vectortile.cpp
     core/vectortile.h
 )

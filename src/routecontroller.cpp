@@ -939,6 +939,10 @@ void RouteController::recalculate()
         } else if (outcome.serviceAnswered) {
             // The connection is fine: there is no way through.
             setError(i18nc("@info", "No route was found between these places."));
+        } else if (outcome.hadOutdatedData) {
+            setError(i18nc("@info",
+                           "The online routing service could not be reached, and the downloaded data is from an earlier version of Karten. Update it under "
+                           "Offline Maps to plan routes offline."));
         } else if (outcome.hadOfflineData) {
             setError(i18nc("@info", "No route was found in the downloaded data, and the online routing service could not be reached."));
         } else {
@@ -966,17 +970,23 @@ void RouteController::recalculate()
 void RouteController::plan(const Places &places, const Cancel &cancel, const std::function<void(const Outcome &)> &done)
 {
     QList<OfflineManager::RoutingRegion> candidates;
+    bool outdated = false;
     const QList<OfflineManager::RoutingRegion> regions = m_offline->routingRegions();
     for (const OfflineManager::RoutingRegion &region : regions) {
         const bool coversAll = std::all_of(places.cbegin(), places.cend(), [&region](GeoPoint p) {
             return p.lat >= region.south && p.lat <= region.north && p.lon >= region.west && p.lon <= region.east;
         });
-        if (coversAll) {
+        if (coversAll && region.outdated) {
+            outdated = true;
+        } else if (coversAll) {
             candidates.append(region);
         }
     }
     if (candidates.isEmpty()) {
-        planOnline(places, cancel, false, done);
+        planOnline(places, cancel, false, [outdated, done](Outcome outcome) {
+            outcome.hadOutdatedData = outdated;
+            done(outcome);
+        });
         return;
     }
 
@@ -1002,12 +1012,14 @@ void RouteController::plan(const Places &places, const Cancel &cancel, const std
             }
             // One leg after the other, joined into a single line.
             Journey journey;
+            quint32 arrival = RoadGraph::NoState;
             for (size_t i = 0; i + 1 < places.size(); ++i) {
-                const Route route = Router(*graph).route(places[i], places[i + 1], mode, cancel.get());
+                const Route route = Router(*graph).route(places[i], places[i + 1], mode, cancel.get(), arrival);
                 if (!route.isValid()) {
                     journey = {};
                     break;
                 }
+                arrival = route.endState;
                 // The end of one leg is the start of the next.
                 const size_t skip = journey.path.empty() ? 0 : 1;
                 const quint32 offset = quint32(journey.path.size() - skip);

@@ -4,6 +4,7 @@
 #include "offlinemanager.h"
 
 #include "network.h"
+#include "roadgraph.h"
 #include "tileserver.h"
 #include "tilestore.h"
 
@@ -144,6 +145,8 @@ QVariant OfflineManager::data(const QModelIndex &index, int role) const
         return item.progress;
     case ActiveRole:
         return item.active;
+    case OutdatedRole:
+        return item.outdated;
     }
     return {};
 }
@@ -157,6 +160,7 @@ QHash<int, QByteArray> OfflineManager::roleNames() const
         {DetailRole, "detail"},
         {ProgressRole, "progress"},
         {ActiveRole, "active"},
+        {OutdatedRole, "outdated"},
     };
 }
 
@@ -225,6 +229,7 @@ void OfflineManager::scanRoutingRegions()
         region.east = object["east"_L1].toDouble();
         region.updated = QDateTime::fromSecsSinceEpoch(qint64(object["updated"_L1].toDouble()));
         region.bytes = directorySize(path);
+        region.outdated = !RoadGraph::isCurrentFormat(ExtractImporter::graphPath(path));
         m_regions.append(region);
     }
 }
@@ -246,6 +251,10 @@ void OfflineManager::rebuild()
         item.name = region.name;
         item.detail =
             i18nc("size, date", "%1, updated %2", format.formatByteSize(double(region.bytes)), QLocale().toString(region.updated.date(), QLocale::ShortFormat));
+        item.outdated = region.outdated;
+        if (region.outdated) {
+            item.detail = i18nc("@info:status", "From an earlier version of Karten: update it to plan routes offline");
+        }
         items.append(item);
     }
     for (const auto &[id, job] : m_routingJobs) {
@@ -455,6 +464,25 @@ void OfflineManager::downloadRegion(const QString &id)
             startRoutingDownload(info);
             return;
         }
+    }
+}
+
+void OfflineManager::updateRegion(const QString &key)
+{
+    for (const RoutingRegion &region : std::as_const(m_regions)) {
+        if (routingKey(region.id) != key) {
+            continue;
+        }
+        loadIndex([this, id = region.id, name = region.name](bool) {
+            for (const ExtractInfo &info : std::as_const(m_index)) {
+                if (info.id == id) {
+                    startRoutingDownload(info);
+                    return;
+                }
+            }
+            Q_EMIT failed(i18nc("@info region name", "Could not update %1: the list of regions is not available", name));
+        });
+        return;
     }
 }
 

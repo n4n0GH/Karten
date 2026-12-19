@@ -175,8 +175,14 @@ To see what the map server inside Karten is asked for, run it with
   from the icon theme, and it notices changes to the decoration's settings
   only at the next start.
 
-- The offline router ignores turn restrictions, barriers and live traffic, and
-  snaps start and destination to the nearest road node.
+- The offline router keeps to the turn restrictions, barriers and roads for
+  destination traffic in OpenStreetMap, as far as they are mapped. It does not
+  know when a route will be driven: turns closed at certain times count as
+  always closed, and roads closed at certain times of the day or week as closed
+  to through traffic; closures for a season are ignored. It knows no live
+  traffic, and snaps start and destination to the nearest road node.
+- Regions downloaded with Karten 0.4 or earlier have to be updated under
+  *Offline Maps* to plan routes offline.
 - A route is planned offline only when one downloaded region covers the start,
   the destination and all stops on the way. A route has at most ten places.
 - Dragging the route on the map adds a place it passes; the route is planned

@@ -55,6 +55,7 @@ and zlib only, so it can be tested without a display and reused:
 - `geouri.*`: reads the `geo:` links by which other programs ask for a place.
 - `pbfreader.*`: streaming reader for `.osm.pbf` files.
 - `graphbuilder.*`: OSM ways and nodes to a road graph and a list of places.
+- `turnrules.*`: turn restrictions, and the table of closed turns made of them.
 - `roadgraph.*`: the graph, its file format and a spatial index.
 - `router.*`: A* search and turn instructions.
 - `vectortile.*`: the features of a Mapbox Vector Tile, as points or as

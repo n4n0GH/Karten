@@ -43,6 +43,7 @@ Kirigami.ScrollablePage {
             required property string detail
             required property real progress
             required property bool active
+            required property bool outdated
 
             width: ListView.view.width
             text: name
@@ -65,7 +66,7 @@ Kirigami.ScrollablePage {
                         Layout.fillWidth: true
                         text: entry.detail
                         font: Kirigami.Theme.smallFont
-                        color: Kirigami.Theme.disabledTextColor
+                        color: entry.outdated ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.disabledTextColor
                         elide: Text.ElideRight
                     }
                     QQC2.ProgressBar {
@@ -74,6 +75,12 @@ Kirigami.ScrollablePage {
                         indeterminate: entry.progress < 0
                         value: Math.max(0, entry.progress)
                     }
+                }
+                QQC2.ToolButton {
+                    visible: entry.outdated
+                    text: i18nc("@action:button", "Update")
+                    icon.name: "view-refresh-symbolic"
+                    onClicked: OfflineManager.updateRegion(entry.key)
                 }
                 QQC2.ToolButton {
                     text: entry.active ? i18nc("@action:button", "Cancel Download") : i18nc("@action:button", "Delete")

@@ -213,6 +213,7 @@ private:
         Journey journey; ///< not valid when there is no route
         bool offline = false; ///< planned with downloaded data
         bool hadOfflineData = false;
+        bool hadOutdatedData = false; ///< downloaded data covers the places, but has to be updated
         bool serviceAnswered = false; ///< the online service was reached
     };
     using Places = std::vector<GeoPoint>;

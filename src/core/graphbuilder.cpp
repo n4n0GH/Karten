@@ -17,6 +17,9 @@ constexpr qint32 NoCoordinate = std::numeric_limits<qint32>::min();
 /// Road networks smaller than this that are cut off from everything else are
 /// dropped per mode, so that a start point never snaps onto a dead island.
 constexpr quint32 MinComponentSize = 150;
+/// Roads cut off from the network by roads for destination traffic only, such
+/// as the driveways along them, count as part of those up to this size.
+constexpr quint32 MaxPocketSize = 1000;
 
 struct ClassEntry {
     const char *tag;
@@ -60,17 +63,116 @@ bool isAny(QByteArrayView value, std::initializer_list<const char *> options)
     return false;
 }
 
-/// Applies an access tag value to @p allowed. Unknown values leave it alone.
-void applyAccess(QByteArrayView value, bool &allowed)
+enum class Access {
+    No,
+    Destination, ///< only for those who have business there
+    Yes,
+};
+
+/// Applies an access tag value to @p access. Unknown values leave it alone.
+void applyAccess(QByteArrayView value, Access &access)
 {
     if (value.isEmpty()) {
         return;
     }
-    if (isAny(value, {"no", "private", "agricultural", "forestry", "military", "use_sidepath", "dismount", "discouraged"})) {
-        allowed = false;
-    } else if (isAny(value, {"yes", "permissive", "designated", "destination", "customers", "official", "delivery"})) {
-        allowed = true;
+    if (isAny(value,
+              {"no",
+               "private",
+               "agricultural",
+               "forestry",
+               "military",
+               "emergency",
+               "psv",
+               "bus",
+               "permit",
+               "residents",
+               "use_sidepath",
+               "dismount",
+               "discouraged"})) {
+        access = Access::No;
+    } else if (isAny(value, {"destination", "customers", "delivery"})) {
+        access = Access::Destination;
+    } else if (isAny(value, {"yes", "permissive", "designated", "official"})) {
+        access = Access::Yes;
     }
+}
+
+/// Applies a value that holds at times only. Closing a road for good because
+/// of that could make places on it unreachable, so it counts as open to
+/// destination traffic.
+void applyTimedAccess(QByteArrayView conditional, Access &access)
+{
+    Access atTimes = access;
+    applyAccess(valueAtTimes(conditional, true), atTimes);
+    if (atTimes < access) {
+        access = Access::Destination;
+    }
+}
+
+/// The modes that cannot pass a node with these tags.
+quint8 closedByBarrier(const Osm::Tags &tags)
+{
+    const QByteArrayView barrier = Osm::tagValue(tags, "barrier");
+    if (barrier.isEmpty()) {
+        return 0;
+    }
+    // What a car gets through unless tagged otherwise. Gates are, as most on
+    // roads that are open to cars are open as well.
+    const bool passable = isAny(barrier,
+                                {"no",
+                                 "entrance",
+                                 "gate",
+                                 "lift_gate",
+                                 "swing_gate",
+                                 "sliding_gate",
+                                 "sliding_beam",
+                                 "hampshire_gate",
+                                 "bump_gate",
+                                 "cattle_grid",
+                                 "border_control",
+                                 "checkpoint",
+                                 "toll_booth",
+                                 "sally_port",
+                                 "height_restrictor",
+                                 "arch",
+                                 "coupure",
+                                 "kerb"});
+    const bool stopsBikes = isAny(barrier, {"stile", "turnstile", "full-height_turnstile", "fence", "wall", "hedge", "guard_rail"});
+    const bool locked = Osm::tagValue(tags, "locked") == "yes";
+    Access car = passable && !locked ? Access::Yes : Access::No;
+    Access bike = stopsBikes || locked ? Access::No : Access::Yes;
+    Access foot = locked ? Access::No : Access::Yes;
+
+    const QByteArrayView access = Osm::tagValue(tags, "access");
+    applyAccess(access, car);
+    applyAccess(access, bike);
+    applyAccess(access, foot);
+    const QByteArrayView vehicle = Osm::tagValue(tags, "vehicle");
+    applyAccess(vehicle, car);
+    applyAccess(vehicle, bike);
+    applyAccess(Osm::tagValue(tags, "motor_vehicle"), car);
+    applyAccess(Osm::tagValue(tags, "motorcar"), car);
+    const QByteArrayView bicycle = Osm::tagValue(tags, "bicycle");
+    if (bicycle == "dismount") {
+        bike = Access::Yes; // a few steps on foot
+    } else {
+        applyAccess(bicycle, bike);
+    }
+    applyAccess(Osm::tagValue(tags, "foot"), foot);
+    return quint8((car == Access::No ? Car : 0) | (bike == Access::No ? Bike : 0) | (foot == Access::No ? Foot : 0));
+}
+
+/// The edge that leads back over the road segment of @p edge, which leaves @p node.
+quint32 oppositeEdge(const RoadGraph &graph, quint32 node, quint32 edge)
+{
+    const Edge &forth = graph.edges[edge];
+    for (quint32 e = graph.first[forth.target]; e < graph.first[forth.target + 1]; ++e) {
+        const Edge &back = graph.edges[e];
+        if (back.target == node && back.way() == forth.way() && back.access() == forth.reverseAccess()) {
+            return e;
+        }
+    }
+    return RoadGraph::NoState;
 }
 
 quint8 parseMaxSpeed(QByteArrayView value)
@@ -161,7 +263,7 @@ quint32 GraphBuilder::nameIndex(QByteArrayView name)
     return index;
 }
 
-void GraphBuilder::way(qint64, const std::vector<qint64> &refs, const Osm::Tags &tags)
+void GraphBuilder::way(qint64 id, const std::vector<qint64> &refs, const Osm::Tags &tags)
 {
     const QByteArrayView highway = Osm::tagValue(tags, "highway");
     if (highway.isEmpty() || refs.size() < 2) {
@@ -188,30 +290,39 @@ void GraphBuilder::way(qint64, const std::vector<qint64> &refs, const Osm::Tags 
         return; // construction, proposed, platforms, …
     }
 
-    bool car = entry->access & Car;
-    bool bike = entry->access & Bike;
-    bool foot = entry->access & Foot;
+    Access carAccess = entry->access & Car ? Access::Yes : Access::No;
+    Access bikeAccess = entry->access & Bike ? Access::Yes : Access::No;
+    Access footAccess = entry->access & Foot ? Access::Yes : Access::No;
 
     if (Osm::tagValue(tags, "motorroad") == "yes") {
-        bike = false;
-        foot = false;
+        bikeAccess = Access::No;
+        footAccess = Access::No;
     }
     // More specific keys override more general ones, so apply general first.
     const QByteArrayView access = Osm::tagValue(tags, "access");
-    applyAccess(access, car);
-    applyAccess(access, bike);
-    applyAccess(access, foot);
+    applyAccess(access, carAccess);
+    applyAccess(access, bikeAccess);
+    applyAccess(access, footAccess);
     const QByteArrayView vehicle = Osm::tagValue(tags, "vehicle");
-    applyAccess(vehicle, car);
-    applyAccess(vehicle, bike);
-    applyAccess(Osm::tagValue(tags, "motor_vehicle"), car);
-    applyAccess(Osm::tagValue(tags, "motorcar"), car);
-    applyAccess(Osm::tagValue(tags, "bicycle"), bike);
-    applyAccess(Osm::tagValue(tags, "foot"), foot);
-    if (entry->cls == HighwayClass::Steps) {
-        bike = false;
-        car = false;
+    applyAccess(vehicle, carAccess);
+    applyAccess(vehicle, bikeAccess);
+    applyAccess(Osm::tagValue(tags, "motor_vehicle"), carAccess);
+    applyAccess(Osm::tagValue(tags, "motorcar"), carAccess);
+    applyAccess(Osm::tagValue(tags, "bicycle"), bikeAccess);
+    applyAccess(Osm::tagValue(tags, "foot"), footAccess);
+    for (const char *key : {"access:conditional", "vehicle:conditional", "motor_vehicle:conditional", "motorcar:conditional"}) {
+        applyTimedAccess(Osm::tagValue(tags, key), carAccess);
     }
+    for (const char *key : {"access:conditional", "vehicle:conditional", "bicycle:conditional"}) {
+        applyTimedAccess(Osm::tagValue(tags, key), bikeAccess);
+    }
+    if (entry->cls == HighwayClass::Steps) {
+        bikeAccess = Access::No;
+        carAccess = Access::No;
+    }
+    const bool car = carAccess != Access::No;
+    const bool bike = bikeAccess != Access::No;
+    const bool foot = footAccess != Access::No;
     if (!car && !bike && !foot) {
         return;
     }
@@ -260,6 +371,12 @@ void GraphBuilder::way(qint64, const std::vector<qint64> &refs, const Osm::Tags 
         || !Osm::tagValue(tags, "cycleway:right").isEmpty() || !Osm::tagValue(tags, "cycleway:both").isEmpty()) {
         info.flags |= WayInfo::CycleFriendly;
     }
+    if (carAccess == Access::Destination) {
+        info.flags |= WayInfo::DestinationCar;
+    }
+    if (bikeAccess == Access::Destination) {
+        info.flags |= WayInfo::DestinationBike;
+    }
     const QByteArrayView surface = Osm::tagValue(tags, "surface");
     const QByteArrayView trackType = Osm::tagValue(tags, "tracktype");
     if (isAny(surface, {"unpaved", "gravel", "fine_gravel", "dirt", "ground", "earth", "grass", "sand", "mud", "pebblestone", "cobblestone", "sett"})
@@ -268,8 +385,16 @@ void GraphBuilder::way(qint64, const std::vector<qint64> &refs, const Osm::Tags 
     }
 
     m_ways.push_back({m_refs.size(), quint32(refs.size()), forward, backward});
+    m_wayIds.push_back(id);
     m_wayInfo.push_back(info);
     m_refs.insert(m_refs.end(), refs.begin(), refs.end());
+}
+
+void GraphBuilder::relation(qint64, const std::vector<Osm::Member> &members, const Osm::Tags &tags)
+{
+    for (TurnRestriction &restriction : TurnRestriction::parse(members, tags)) {
+        m_restrictions.push_back(std::move(restriction));
+    }
 }
 
 void GraphBuilder::prepareNodes()
@@ -292,6 +417,9 @@ void GraphBuilder::node(qint64 id, double lat, double lon, const Osm::Tags &tags
         const size_t index = size_t(it - m_nodeIds.begin());
         m_lat[index] = qint32(std::lround(lat * 1e7));
         m_lon[index] = qint32(std::lround(lon * 1e7));
+        if (const quint8 closed = closedByBarrier(tags)) {
+            m_barriers.push_back({quint32(index), closed});
+        }
     }
 
     // Corners of points of interest that are drawn as outlines.
@@ -418,6 +546,222 @@ bool GraphBuilder::describePlace(const Osm::Tags &tags, Place *place)
     return true;
 }
 
+GraphBuilder::RestrictedWays GraphBuilder::restrictedWays() const
+{
+    RestrictedWays result;
+    for (const TurnRestriction &restriction : m_restrictions) {
+        for (const std::vector<qint64> *ids : {&restriction.from, &restriction.viaWays, &restriction.to}) {
+            for (const qint64 id : *ids) {
+                result.insert(id, {});
+            }
+        }
+    }
+    for (size_t w = 0; w < m_ways.size(); ++w) {
+        const auto it = result.find(m_wayIds[w]);
+        if (it != result.end()) {
+            it->way = quint32(w);
+            it->nodes.reserve(m_ways[w].refCount);
+            for (quint32 i = 0; i < m_ways[w].refCount; ++i) {
+                const auto node = std::lower_bound(m_nodeIds.begin(), m_nodeIds.end(), m_refs[m_ways[w].firstRef + i]);
+                it->nodes.push_back(quint32(node - m_nodeIds.begin()));
+            }
+        }
+    }
+    // Those that are no roads, or are outside the extract.
+    result.removeIf([](const RestrictedWays::iterator &it) {
+        return it->nodes.empty();
+    });
+    return result;
+}
+
+std::vector<quint32> GraphBuilder::viaNodes(const TurnRestriction &restriction, qint64 from, qint64 to, const RestrictedWays &ways)
+{
+    const auto endsAt = [&ways](qint64 way, quint32 node) {
+        const std::vector<quint32> &nodes = ways[way].nodes;
+        return nodes.front() == node || nodes.back() == node;
+    };
+    for (const std::vector<quint32> &fromNodes = ways[from].nodes; const quint32 start : {fromNodes.back(), fromNodes.front()}) {
+        // The ways are not always listed in the order they are travelled in.
+        std::vector<qint64> left = restriction.viaWays;
+        std::vector<quint32> nodes{start};
+        while (!left.empty()) {
+            const auto next = std::find_if(left.begin(), left.end(), [&](qint64 way) {
+                return endsAt(way, nodes.back());
+            });
+            if (next == left.end()) {
+                break;
+            }
+            std::vector<quint32> along = ways[*next].nodes;
+            if (along.front() != nodes.back()) {
+                std::reverse(along.begin(), along.end());
+            }
+            nodes.insert(nodes.end(), along.begin() + 1, along.end());
+            left.erase(next);
+        }
+        if (left.empty() && (!ways.contains(to) || endsAt(to, nodes.back()))) {
+            return nodes;
+        }
+    }
+    return {};
+}
+
+void GraphBuilder::addRestrictions(const RoadGraph &graph, const std::vector<quint32> &newIndex, const RestrictedWays &ways, TurnRuleBuilder *rules) const
+{
+    constexpr quint32 None = RoadGraph::NoState;
+    // The edge of a way that leads to or from a node. When there are two, the
+    // way goes on past the node and it is not known which side is meant.
+    const auto singleEdge = [&graph](quint32 node, quint32 way, Mode mode, bool arriving) {
+        quint32 result = None;
+        for (quint32 e = graph.first[node]; e < graph.first[node + 1]; ++e) {
+            const Edge &edge = graph.edges[e];
+            if (edge.way() == way && ((arriving ? edge.reverseAccess() : edge.access()) & mode)) {
+                if (result != None) {
+                    return None;
+                }
+                result = e;
+            }
+        }
+        return result != None && arriving ? oppositeEdge(graph, node, result) : result;
+    };
+
+    // What one may only do after having come along a path.
+    struct Mandatory {
+        quint32 node = 0; ///< the one the path ends at
+        std::vector<quint32> edges; ///< any of these may be taken, if there are any
+        bool general = true;
+    };
+    std::map<std::pair<Mode, std::vector<quint32>>, Mandatory> mandatory;
+
+    for (const TurnRestriction &restriction : m_restrictions) {
+        const bool known = std::ranges::all_of(restriction.viaWays, [&ways](qint64 way) {
+            return ways.contains(way);
+        });
+        if (!known) {
+            continue;
+        }
+        for (const qint64 from : restriction.from) {
+            for (const qint64 to : restriction.to) {
+                // Having to go where nobody can drive, such as into a private
+                // road that is not in the graph, still closes the other turns.
+                const bool only = restriction.kind == TurnRestriction::Only;
+                if (!ways.contains(from) || (!only && !ways.contains(to))) {
+                    continue;
+                }
+                std::vector<quint32> nodes;
+                if (!restriction.viaWays.empty()) {
+                    nodes = viaNodes(restriction, from, to, ways);
+                } else {
+                    const auto via = std::lower_bound(m_nodeIds.begin(), m_nodeIds.end(), restriction.viaNode);
+                    if (via != m_nodeIds.end() && *via == restriction.viaNode) {
+                        nodes = {quint32(via - m_nodeIds.begin())};
+                    }
+                }
+                for (quint32 &node : nodes) {
+                    node = newIndex[node];
+                }
+                if (nodes.empty() || std::ranges::find(nodes, None) != nodes.end()) {
+                    continue;
+                }
+
+                std::vector<quint32> path{singleEdge(nodes.front(), ways[from].way, restriction.mode, true)};
+                for (size_t i = 0; i + 1 < nodes.size(); ++i) {
+                    quint32 along = None;
+                    for (quint32 e = graph.first[nodes[i]]; e < graph.first[nodes[i] + 1]; ++e) {
+                        const Edge &edge = graph.edges[e];
+                        const bool isVia = std::ranges::any_of(restriction.viaWays, [&](qint64 way) {
+                            return ways[way].way == edge.way();
+                        });
+                        if (edge.target == nodes[i + 1] && isVia && (edge.access() & restriction.mode)) {
+                            along = e;
+                        }
+                    }
+                    path.push_back(along);
+                }
+                if (std::ranges::find(path, None) != path.end()) {
+                    continue; // closed to this mode anyway
+                }
+                const quint32 last = ways.contains(to) ? singleEdge(nodes.back(), ways[to].way, restriction.mode, false) : None;
+                if (only) {
+                    // Against a one-way street, or not clear which way: a mistake.
+                    const auto leaving = std::span(graph.edges).subspan(graph.first[nodes.back()], graph.first[nodes.back() + 1] - graph.first[nodes.back()]);
+                    const bool mistake = last == None && ways.contains(to) && std::ranges::any_of(leaving, [&](const Edge &edge) {
+                                             return edge.way() == ways[to].way && edge.touches(restriction.mode);
+                                         });
+                    if (mistake) {
+                        continue;
+                    }
+                    Mandatory &entry = mandatory[{restriction.mode, path}];
+                    entry.node = nodes.back();
+                    if (last != None) {
+                        entry.edges.push_back(last);
+                    }
+                    entry.general = entry.general && restriction.general;
+                } else if (last != None) {
+                    path.push_back(last);
+                    rules->forbid(path, restriction.mode);
+                }
+            }
+        }
+    }
+
+    for (const auto &[key, entry] : mandatory) {
+        const auto &[mode, path] = key;
+        for (quint32 e = graph.first[entry.node]; e < graph.first[entry.node + 1]; ++e) {
+            const Edge &edge = graph.edges[e];
+            if (!(edge.access() & mode) || std::ranges::find(entry.edges, e) != entry.edges.end()) {
+                continue;
+            }
+            // Mandatory directions are mapped with the carriageway in mind.
+            // They do not keep bicycles from a cycleway that starts there.
+            if (mode == Bike && entry.general && !edge.touches(Car)) {
+                continue;
+            }
+            std::vector<quint32> other = path;
+            other.push_back(e);
+            rules->forbid(other, mode);
+        }
+    }
+}
+
+void GraphBuilder::addBarriers(const RoadGraph &graph, const std::vector<quint32> &newIndex, TurnRuleBuilder *rules) const
+{
+    for (const Barrier &barrier : m_barriers) {
+        const quint32 node = newIndex[barrier.node];
+        if (node == RoadGraph::NoState) {
+            continue;
+        }
+        const quint32 begin = graph.first[node];
+        const quint32 end = graph.first[node + 1];
+        for (const Mode mode : {Car, Bike, Foot}) {
+            if (!(barrier.closed & mode)) {
+                continue;
+            }
+            const auto branches = std::count_if(graph.edges.begin() + begin, graph.edges.begin() + end, [mode](const Edge &edge) {
+                return edge.touches(mode);
+            });
+            for (quint32 i = begin; i < end; ++i) {
+                if (!(graph.edges[i].reverseAccess() & mode)) {
+                    continue;
+                }
+                const quint32 arriving = oppositeEdge(graph, node, i);
+                for (quint32 leaving = begin; leaving < end; ++leaving) {
+                    if (leaving == i || !(graph.edges[leaving].access() & mode)) {
+                        continue;
+                    }
+                    // A barrier at a junction is one of the side road, put at
+                    // its very end. The road going past is not closed by it.
+                    if (branches > 2 && graph.edges[leaving].way() == graph.edges[i].way()) {
+                        continue;
+                    }
+                    if (arriving != RoadGraph::NoState) {
+                        rules->forbid({arriving, leaving}, mode);
+                    }
+                }
+            }
+        }
+    }
+}
+
 void GraphBuilder::finish(RoadGraph *graph, std::vector<Place> *places)
 {
     struct Segment {
@@ -448,23 +792,66 @@ void GraphBuilder::finish(RoadGraph *graph, std::vector<Place> *places)
             previous = current;
         }
     }
+    const RestrictedWays restricted = restrictedWays();
     m_refs = {};
+    m_wayIds = {};
+
+    // Networks end at barriers: the node of one belongs to none of its sides.
+    std::vector<quint8> closed(m_nodeIds.size(), 0);
+    for (const Barrier &barrier : m_barriers) {
+        closed[barrier.node] |= barrier.closed;
+    }
+    const auto unite = [&closed](UnionFind &components, const Segment &s, quint8 mode) {
+        if (!((closed[s.a] | closed[s.b]) & mode)) {
+            components.unite(s.a, s.b);
+        }
+    };
+    const auto componentOf = [&closed](UnionFind &components, const Segment &s, quint8 mode) {
+        return components.find((closed[s.a] & mode) ? s.b : s.a);
+    };
 
     // Remove small disconnected networks, separately for each mode.
     for (const quint8 mode : {Car, Bike, Foot}) {
         UnionFind components(m_nodeIds.size());
         for (const Segment &s : segments) {
             if ((s.forward | s.backward) & mode) {
-                components.unite(s.a, s.b);
+                unite(components, s, mode);
             }
         }
         for (Segment &s : segments) {
-            if (((s.forward | s.backward) & mode) && components.size[components.find(s.a)] < MinComponentSize) {
+            if (((s.forward | s.backward) & mode) && components.size[componentOf(components, s, mode)] < MinComponentSize) {
                 s.forward &= ~mode;
                 s.backward &= ~mode;
             }
         }
     }
+
+    // What can only be reached by roads for destination traffic is itself only
+    // for destination traffic. Knowing that here, the router can tell whether a
+    // destination is in such an area by looking at the roads next to it.
+    for (const quint8 mode : {Car, Bike}) {
+        const auto isOpen = [&](const Segment &s) {
+            return ((s.forward | s.backward) & mode) && !m_wayInfo[s.way].destinationOnly(mode);
+        };
+        UnionFind components(m_nodeIds.size());
+        for (const Segment &s : segments) {
+            if (isOpen(s)) {
+                unite(components, s, mode);
+            }
+        }
+        const quint32 largest = components.size.empty() ? 0 : *std::max_element(components.size.begin(), components.size.end());
+        std::vector<quint32> pockets;
+        for (const Segment &s : segments) {
+            const quint32 size = isOpen(s) ? components.size[componentOf(components, s, mode)] : largest;
+            if (size < largest && size < MaxPocketSize) {
+                pockets.push_back(s.way);
+            }
+        }
+        for (const quint32 way : pockets) {
+            m_wayInfo[way].flags |= mode == Car ? WayInfo::DestinationCar : WayInfo::DestinationBike;
+        }
+    }
+    closed = {};
     std::erase_if(segments, [](const Segment &s) {
         return (s.forward | s.backward) == 0;
     });
@@ -511,6 +898,11 @@ void GraphBuilder::finish(RoadGraph *graph, std::vector<Place> *places)
         g.edges[cursor[a]++] = {b, s.way << 6 | quint32(s.backward) << 3 | s.forward, length};
         g.edges[cursor[b]++] = {a, s.way << 6 | quint32(s.forward) << 3 | s.backward, length};
     }
+
+    TurnRuleBuilder rules;
+    addRestrictions(g, newIndex, restricted, &rules);
+    addBarriers(g, newIndex, &rules);
+    rules.build(&g);
 
     g.ways = std::move(m_wayInfo);
     g.nameOffsets = std::move(m_nameOffsets);

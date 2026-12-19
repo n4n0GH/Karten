@@ -95,7 +95,7 @@ ExtractImporter::Result ExtractImporter::run(const QString &pbfPath, const QStri
             return progress(percent);
         });
     };
-    if (!pass(Osm::PbfReader::Ways, 0, 35)) {
+    if (!pass(Osm::PbfReader::Ways | Osm::PbfReader::Relations, 0, 35)) {
         result.error = reader.errorString();
         return result;
     }
